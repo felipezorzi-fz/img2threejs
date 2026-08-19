@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "license": "MIT",
+  "views": [
+    {
+      "role": "dorsal",
+      "path": "forge/tests/fixtures/glove_sport_v1/dorsal.png",
+      "generated": true
+    },
+    {
+      "role": "palmar",
+      "path": "forge/tests/fixtures/glove_sport_v1/palmar.png",
+      "generated": true
+    },
+    {
+      "role": "thumb-side-profile",
+      "path": "forge/tests/fixtures/glove_sport_v1/thumb-side-profile.png",
+      "generated": true
+    },
+    {
+      "role": "three-quarter",
+      "path": "forge/tests/fixtures/glove_sport_v1/three-quarter.png",
+      "generated": true
+    }
+  ]
+}

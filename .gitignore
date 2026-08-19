@@ -39,7 +39,26 @@ assets/*
 # Sponsor brand marks are referenced by the README, so they ship too.
 !assets/sponsors/
 openspec/
-runtime/
+# Runtime build artifacts stay local (see the node_modules/dist/.vite rules above), but the
+# committed runtime SCRIPTS must ship: a bare `runtime/` here silently swallowed
+# runtime/scripts/export_mesh_geometry.mjs, which SKILL.md instructs callers to run — so the
+# self-intersection and seam-overlap gates had no producer and were never runnable.
+# Same trailing-`*` reason as assets/ below: git cannot re-include a file whose parent
+# directory is excluded, so `runtime/` + `!runtime/scripts/` would silently not work.
+runtime/*
+!runtime/scripts/
+# runtime/glove-review is the wearable review runtime: the browser route that renders the shell and
+# the server that feeds it. It is source, not capture output, and docs/CS2_GLOVE_WORKFLOW.md documents
+# commands that run it -- excluding it meant the glove e2e could not run on a fresh clone at all, and
+# a test asserting the harness works failed there with a bare file-not-found instead.
+!runtime/glove-review/
+runtime/glove-review/node_modules/
+runtime/glove-review/dist/
+# runtime/glove-procedural is the spec-driven glove builder (SDF shell + optional hard parts) that
+# SKILL.md and docs/CS2_GLOVE_PROCEDURAL_RECIPE.md route to when the generated factory cannot express
+# an item -- same swallowing hazard as above.
+!runtime/glove-procedural/
+runtime/glove-procedural/node_modules/
 
 # Run-time capture output: review renders, focus shots, comparison sheets.
 # These are produced by every capture and gate run, are large, and are never inputs to a build.
@@ -55,3 +74,4 @@ docs/research/
 # session, never inputs to a build, and they carry multi-megabyte PNGs. Tuning ships with the
 # stable release, not with a beta of the scripts.
 work/
+graphify-out/

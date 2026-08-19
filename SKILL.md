@@ -62,6 +62,40 @@ completed step needs evidence; every skipped step needs a reason. The state file
 index, not visual evidence: renders, specs, review history, and deterministic gates remain the
 authoritative artifacts.
 
+### Compaction resume snapshot
+
+Large or versioned states must use the compact resume snapshot to resume across context
+compaction or a fresh agent. Generate or refresh it with:
+
+```sh
+python3 forge/state.py compact --state <active-state.json>
+```
+
+The state JSON remains machine authority; `compaction/resume.md` is the bounded human/LLM view.
+Read full `passHistory`, archived checklists, and review documents only for a targeted
+retrospective or active-family investigation. The forge save path refreshes the snapshot after
+every state write, so `init`/`mark` keep it current automatically.
+
+For versioned reconstructions (a rebuild, a new model version, or plateau recovery), freeze the
+prior version as immutable baseline evidence and create a separate state file (for example
+`.img2threejs/state-v2.json`). Do not reset, rewrite, or delete the prior state, spec, review
+history, renders, or source code:
+
+1. Run `forge/next.py` against the versioned state and versioned spec on every start/resume and
+   before every correction loop. Never infer progress from conversation history.
+2. Create a versioned handoff/contract file beside the state file naming the frozen baseline,
+   active version, research brief, reference paths, acceptance target, current phase, next
+   required command, non-negotiable gates, and unresolved uncertainty.
+3. Keep the new version's spec, reviews, renders, research notes, and code paths namespaced.
+   Reuse only utilities or evidence marked reusable; do not copy failed geometry profiles or
+   unvalidated transforms from the baseline.
+4. When context compaction or a fresh agent occurs, read the versioned `compaction/resume.md`
+   snapshot first, then the handoff and contract, before touching code. Load the full state
+   only when a tool or targeted investigation requires it; chat memory is never authority.
+
+This rule is generic: the version name may be `v2`, `epoch-2`, or another explicit identifier,
+but one active version must have exactly one authoritative state file.
+
 ## Transparency and Process Debugging (Critical — from Bowie Knife reconstruction)
 
 **The problem:** When the user cannot tell what was done or where something went wrong, they cannot debug the process. Over-claiming (reporting success when features still don't match) destroys trust and makes iterative improvement impossible.
@@ -311,12 +345,14 @@ Full flags: `grimoire/scripts.md`. Never let a script *score* visuals — that i
    refused on an authored/unwrapped `uvStrategy`. For offline LOD tiers from an exported mesh,
    `forge/stage3_build/decimate.py <mesh.json> --ratio <r> --json` is the same algorithm.
 7. Render the current pass in a browser/preview, capture a screenshot at a review viewpoint.
+7pre. **Check the capture before you trust it.** `forge/stage4_review/capture_sanity.py --render <shot> [--reference <plate>]` settles whether the picture is usable evidence at all — subject fraction, a single connected foreground (a contact shadow is a second component and inflates the silhouette bbox on one axis), empty/clipped frames, and framing match. A wrong harness yields numbers that read as model defects, so this runs FIRST; exit 1 means fix the capture, not the model.
 7a. **Off-axis and placement gates — a single review viewpoint is not evidence about the model.**
    Capture a turntable, not one frame, and run all three. Each catches a defect class the older gates
    pass by construction; skipping them is how a hole through a skull, a hat at hip height and a charm
    floating below the ground plane survived eight front-only review rounds.
    `forge/stage4_review/turntable_gate.py --capture 0=front.png --capture 90=right.png --capture 180=rear.png --capture 270=left.png --json`
-   `node runtime/scripts/export_mesh_geometry.mjs --url <preview> --out meshes.json` then
+   `node runtime/scripts/export_mesh_geometry.mjs --url <preview> --out meshes.json --driver <playwright> --browser <chromium>` then
+   (the driver also resolves from `$IMG2THREEJS_PLAYWRIGHT` or an installed `playwright`; it fails closed rather than writing an empty meshes.json a gate would read as clean) then
    `forge/stage4_review/self_intersection.py meshes.json --json`
    `forge/stage4_review/attachment_anchor.py object-sculpt-spec.json --measured measured.json --json`
    All three exit `0` clean / `1` gate failure / `2` error. A failure blocks `continue` for the pass
@@ -359,6 +395,12 @@ IMG2THREEJS_SHOWCASE_ROOT=/path/to/img2threejs-showcase python3 forge/tests/test
    `forge/stage4_review/diagnose_render_multi_angle.py` with the fixed view and at least two
    meaningful orbit views. Then run
    `forge/stage3_build/orchestrate_passes.py check object-sculpt-spec.json --pass-id <pass>`.
+8b. **Sweep a look-dev parameter, do not reason about it.** When a finish is off and the
+   space is small and enumerable, render the grid and rank it:
+   `forge/stage4_review/rank_lookdev_sweep.py --reference <plate> --candidate LABEL=<shot> ...`
+   Put the variables you "already know" inside the sweep — the wrong one is
+   disproportionately the one nobody re-examined. Three correction loops were once spent
+   compensating for a tone-mapping operator that a doc comment had settled by assumption.
 9. Package one side-by-side sheet, then inspect it with agent vision:
    `forge/stage4_review/make_comparison_sheet.py --reference <img> --render <shot> --out cmp.png --json`.
 10. Record the review (overall + per-layer + per-feature scores + decision):
@@ -384,10 +426,73 @@ item: silhouette, proportions, edge profile, hardware layout, coating colour, pa
 wear, roughness response, and camera framing. Every decision must be traceable to evidence or be
 labelled as an approximation.
 
-The initial CS2 family boundary covers supported **knife** subtypes and the **Glock-18** pistol
-adapter. Rifle, SMG, sniper, heavy, glove, unsupported pistol, and unknown knife subtypes must stop
-with `unsupported-family` or `unsupported-subtype`; they must not receive another family's component
-tree as a generic fallback.
+The versioned CS2 family boundary covers supported **knife** subtypes, the existing **Glock-18**
+pistol adapter, and **every glove subtype** through `wearable-v1.0` / `cs2-glove-v1`. Rifle, SMG,
+sniper, heavy, unsupported pistol, and unknown knife subtypes must stop with `unsupported-family` or
+`unsupported-subtype`; they must not receive another family's component tree as a generic fallback.
+
+**A glove is never gated on its name.** `sport-gloves` was the pilot used to prove the review gates and
+the allowlist that scoped it is gone -- admitting a further subtype needs no code change. What still
+refuses is **capability**: an observed `formProfile.kind` or per-digit `opening` the builder has no path
+for fails closed with a named error naming the missing capability, because the alternative to refusing on
+the name is not "accept everything", it is "silently build the wrong glove". The armature ends a digit
+`closed-tip` (a capsule's own cap) or `open-cut` (that cap subtracted away, which is what a half-finger
+glove has); `grouped-chamber` is refused. A single-hand item is admitted with its hand **declared** --
+the silhouette measurement reads only the largest foreground component, so it cannot tell one glove from
+two -- and a marketplace composite carrying several views is split into per-role plates first, with the
+crop rectangle and the backdrop replacement recorded in provenance.
+
+The `wearable-v1.0` review publishes nine independent measurements with typed thresholds read from
+the review scene, and it **makes no claim about resemblance to the reference image** — no gate
+compares the render to the reference, so the review's verdict says nothing about likeness. That is a
+measured decision, not an omission: on the real Hedge Maze plate the panel-era slab geometry the docs
+record as fundamentally wrong scores bbox-normalised silhouette IoU **0.8656** against the current hand
+armature's **0.6559**, so a silhouette-based conformance gate would rank the wrong model first. Silhouette
+inflation traces the plate's outline by construction; form is invisible to it. The
+render-vs-reference gate below is an obligation on the agent performing a reconstruction, and its
+tooling (`divine_eye`, `diagnose_render`, `make_comparison_sheet`) is not glove-specific — it is the
+wearable *review pipeline* that produces no automated resemblance measurement, not the gate that is
+waived. `capture_sanity` runs there as a precondition, never as a scored metric: a framing
+defect is a capture defect. Full gate table, the two permitted scene threshold statuses, how the hand
+armature splits what the plate observed from what a prior supplies, and the recorded known defects:
+`docs/CS2_GLOVE_WORKFLOW.md`.
+
+When the generated factory cannot express the item (its attachment solver rebuilds any attached
+component as a cylinder), build the geometry with the spec-driven builder in `runtime/glove-procedural/`
+— one SDF shell plus optional hard parts, one spec module per item — following
+`docs/CS2_GLOVE_PROCEDURAL_RECIPE.md`, and probe the field with `probe-shell.mjs` before trusting any
+render. The forge pipeline still owns intake, evidence and review.
+
+### Do not project the reference onto a form that has not passed
+
+Texture hides form. A photographed plate carries the item's own structure, so projecting it onto a wrong
+shape paints the missing structure back on and the render looks right while the geometry is not: a
+four-digit glove wearing a palmar plate reads as five digits, because the plate has the item's own thumb
+painted across its palm. That is not a hypothetical — it survived a dozen textured renders in this repo
+before an untextured one caught it.
+
+So the projection is **withheld until the form measures up**, and the gate is in the builder rather than in
+a reviewer's memory. For `wearable-v1.0` that gate is the digit count, and *how* it counts matters: a digit
+counts when some of its own surface lies outside every other part of the hand, sampled from the
+signed-distance field. That is the condition for the digit to be visible from any direction at all, and it is
+pose-independent — the first version counted solids crossed by a horizontal line through the digit band,
+which can only see digits standing side by side, and this glove's thumb is tucked against the palm where no
+such line reaches it. It would have failed a hand that was correct. Fewer than five and `surfaceAtlas` is not
+attached at all; the geometry report carries `surfaceProjectionWithheld` with the measured count, and the
+runtime renders the bare form.
+
+Two rules follow for any reconstruction, wearable or not:
+
+- **Judge form on an untextured render.** Shade it from the surface normal and look at the silhouette,
+  the part count, and the cross-sections. A textured render is for judging the *texture*.
+- **Never let a resemblance impression stand in for a form measurement.** Count the parts the model
+  actually has, from the geometry, and compare that number against what the object has.
+
+Two CS2 plates are both front-axis views, so they carry **no depth information at all** and one pixel
+in five of the render is surface neither plate photographed — measured 19.2% of the dorsal view's
+visible area. The depth axis is an anthropometric prior, declared as `derivation.axes.z.state:
+inferred`, and the tier cannot leave `diagnostic` without a side view. Call the result a plausible hand
+form wearing an accurately projected texture, not a reconstruction.
 
 ### Layer contract
 
@@ -482,7 +587,7 @@ evidence caused it, what still differs, and choose exactly one next action:
   returned objective and optional selected raw fidelity are explicit, and each copied record has
   candidate/reference/render provenance. It lazily loads the default evaluator and returns
   normalized raw-fidelity correction-loop provenance without mutating sources.
-- **Tier 1 (legacy, still valid)**: "Tier 2 (AI-vision) never runs against a render that has not passed Tier 1." Run `forge/stage4_review/diagnose_render.py` (silhouette IoU/proportion/symmetry/per-part color) and record it (`--spec ... --in-place`) before requesting a comparison sheet; `orchestrate_passes.py check` refuses otherwise.
+- **Tier 1 (legacy, still valid)**: "Tier 2 (AI-vision) never runs against a render that has not passed Tier 1." `diagnose_render.py` also reports `alignedIoU` — the best IoU under a pure translation — so a mis-framed render is not mistaken for a wrong shape; it is report-only and never rescues the hard gate. Run `forge/stage4_review/diagnose_render.py` (silhouette IoU/proportion/symmetry/per-part color) and record it (`--spec ... --in-place`) before requesting a comparison sheet; `orchestrate_passes.py check` refuses otherwise.
 - **Pre-spec / strict-quality**: blocks code gen until the spec is deep enough for its contract.
 - **Screenshot feedback**: `continue` is allowed only with a render + comparison sheet + global
   AI-vision score ≥ threshold (default 0.7) AND every critical feature ≥ its own threshold.
@@ -524,9 +629,11 @@ evidence caused it, what still differs, and choose exactly one next action:
   strict-quality requires a filled `anatomy` block (head-units, proportions, face landmarks) and
   character feature targets. Suitability routing for humans: `grimoire/intake/validation_rubric.md`
   (stylized vs maximum-likeness). Stylized bust, not a face-copy; refine positions per reference.
-The initial CS2 family boundary is **knife only**. Pistol, rifle, SMG, sniper, heavy, glove, and
-unknown knife subtypes must stop with `unsupported-family` or `unsupported-subtype`; they must not
-receive the knife component tree as a generic fallback.
+The initial CS2 family boundary is versioned by adapter track: existing knife/pistol behavior is
+preserved, while static full-finger Sport Gloves use the dedicated `wearable-v1.0` track and
+`cs2-glove-v1` adapter. Rifle, SMG, sniper, heavy, non-Sport glove subtypes, and unknown knife
+subtypes must stop with `unsupported-family` or `unsupported-subtype`; they must not receive the
+knife component tree as a generic fallback.
 
 For every CS2 reconstruction, MUST read the full layer contract, intake order, and surface/review
 rule in `grimoire/intake/cs2_intake_contract.md` before intake state can advance.

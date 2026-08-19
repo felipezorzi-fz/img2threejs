@@ -17,6 +17,28 @@ can plan around.
 | v1.3 | Quality & efficiency (Divine Eye) | 2026-07-22 | Deterministic multi-signal review harness, input-integrity and geometry-truth gates, reference-grounded texture/material analysis, CIEDE2000 colour math |
 | v1.4 | Weapon Pipeline | 2026-07-25–26 | CS2 image-matched reconstruction, provenance-aware intake and local search, projection-first finishes, family-specific adapters, structural review and component-coverage gates |
 
+### Wearable track (`wearable-v1.0`) — diagnostic, in progress
+
+**Every CS2 glove subtype** routes through `wearable-v1.0` / `cs2-glove-v1`. Subtype is no longer an
+admission decision anywhere in the track — `sport-gloves` was the pilot that proved the gates and its
+allowlist is gone; what refuses now is capability, named. Half-finger digits are real geometry
+(`open-cut`, a subtracted cap), a single declared hand is admitted without a derived mirror, and a
+marketplace composite is split into per-role plates with the crop and backdrop replacement recorded.
+The review layer is hardened — nine independent measurements, typed thresholds read from the calibrated
+scene, a surface contract that measures per-hand separation, every failure named and fail-closed — but
+the track is **diagnostic-only** and cannot return `ready`: depth is still an anthropometric prior,
+because two front-axis plates carry none. Two follow-ups remain:
+
+- **`glove-artifact-negative-suite`** — artifact-level seeded negatives need a test-only cascade
+  re-signing helper, because most mutations trip the digest layer before reaching the gate under
+  test. Function-level gate isolation covers the review rules in the meantime.
+- **`glove-reference-conformance`** — the track makes **no claim about resemblance to the reference
+  image**, and that is now a measured decision. Against the real Hedge Maze plate the panel-era slab
+  geometry the docs record as fundamentally wrong scores bbox-normalised silhouette IoU 0.8656 where the
+  correct hand armature scores 0.6559; normalising away scale and translation does not reverse it,
+  because silhouette inflation traces the plate's outline by construction. A gate on these signals would
+  rank the wrong model first. The change is drafted with the experiments a usable signal must pass first.
+
 ### v1.2 — Humanoid character generator
 
 Characters and hybrid subjects became first-class citizens of the pipeline, alongside a round of

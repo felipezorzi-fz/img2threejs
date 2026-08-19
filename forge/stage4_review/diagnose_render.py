@@ -63,9 +63,27 @@ COLOR_DELTA_E_THRESHOLD = 20.0  # generous vs. the JND (~2-3) to tolerate render
 MASK_GRID_SIZE = 224
 
 
-def mask_is_inverted(warnings: list[str]) -> bool:
-    """Return whether foreground extraction fell back to whole-frame coverage."""
-    return any("tiny" in str(warning).lower() for warning in warnings)
+# The two ways `build_foreground_mask` can end up with a mask that covers essentially the whole frame. They
+# are different conditions and only one of them was being caught.
+_UNUSABLE_MASK_MARKERS = ("tiny", "not clearly isolated")
+
+
+def mask_is_unusable(warnings: list[str]) -> bool:
+    """Whether foreground extraction produced a mask that cannot carry a silhouette.
+
+    `build_foreground_mask` gives up in two ways. Under 3.5% coverage it warns "foreground mask is tiny" and
+    falls back to alpha, which on an opaque image is the whole frame. Over 90% coverage it warns "image is not
+    clearly isolated from background" and leaves the mask as it is -- also the whole frame. Both make IoU,
+    scale and aspect measure the frame instead of the subject.
+
+    This caught only the first, and the second is the one that fires in practice: an untextured normal-shaded
+    render on a dark background reads as unisolated, its mask comes back at 1.000 of the frame, and the
+    silhouette IoU against a reference then equals the REFERENCE's own fill fraction -- 0.729 on the glove
+    plate here -- which looks like a real score and is not one. The two guards that call this both describe
+    what they are rejecting as "whole-frame coverage", so both conditions were always meant to be in scope.
+    """
+    lowered = [str(warning).lower() for warning in warnings]
+    return any(marker in warning for warning in lowered for marker in _UNUSABLE_MASK_MARKERS)
 
 
 def load_mask(png_path: Path, size: int = MASK_GRID_SIZE) -> tuple[list[bool], list[str]]:
@@ -90,6 +108,63 @@ def silhouette_iou(reference_mask: list[bool], render_mask: list[bool]) -> float
             if ref and render:
                 intersection += 1
     return intersection / union if union else 0.0
+
+
+def aligned_silhouette_iou(
+    reference_mask: list[bool],
+    render_mask: list[bool],
+    size: int = MASK_GRID_SIZE,
+) -> dict[str, Any]:
+    """Best silhouette IoU reachable by a PURE TRANSLATION of the render mask.
+
+    `grimoire/review/self_correction.md` already prescribes this -- "trust ... IoU only AFTER
+    scale+translation alignment" -- but nothing computed it, so the raw number was the only one a
+    reviewer saw. That gap is actively harmful, not merely missing: a render whose geometry is
+    correct but whose camera is a few pixels off reports a low raw IoU, and the obvious reading
+    of a low IoU is "the shape is wrong". Acting on that reading means editing correct geometry.
+
+    Observed on the Talon reconstruction: raw IoU 0.736 (below the 0.85 gate) against 0.965 after
+    a pure 26px translation -- the reference's subject is centred at 0.528 of frame height, not
+    0.5, so centring the model in frame left it high. Nothing about the mesh was wrong.
+
+    This is REPORT-ONLY by design and never rescues the hard gate: a genuine misplacement of a
+    part is also a translation, so auto-passing on alignment would hide real defects. What it
+    does is let the failure message say WHICH kind of error this is.
+
+    Search starts at the bbox-origin delta (the closed-form first guess) and refines within a
+    small radius. Masks are compared as coordinate sets rather than shifted grids, so cost scales
+    with foreground area, not with the 224x224 cell count.
+    """
+    ref_pts = {(i % size, i // size) for i, v in enumerate(reference_mask) if v}
+    rnd_pts = {(i % size, i // size) for i, v in enumerate(render_mask) if v}
+    if not ref_pts or not rnd_pts:
+        return {"alignedIoU": 0.0, "offsetCells": [0, 0], "offsetFraction": [0.0, 0.0],
+                "searchRadiusCells": 0, "improvement": 0.0}
+
+    raw = silhouette_iou(reference_mask, render_mask)
+    rx, ry, _rw, _rh = bbox_of(reference_mask, size)
+    dx0, dy0 = rx - bbox_of(render_mask, size)[0], ry - bbox_of(render_mask, size)[1]
+    radius = max(2, size // 64)
+
+    best_iou, best_dx, best_dy = -1.0, dx0, dy0
+    for ddy in range(-radius, radius + 1):
+        for ddx in range(-radius, radius + 1):
+            dx, dy = dx0 + ddx, dy0 + ddy
+            shifted = {(x + dx, y + dy) for x, y in rnd_pts}
+            union = len(ref_pts | shifted)
+            if not union:
+                continue
+            value = len(ref_pts & shifted) / union
+            if value > best_iou:
+                best_iou, best_dx, best_dy = value, dx, dy
+
+    return {
+        "alignedIoU": round(best_iou, 4),
+        "offsetCells": [best_dx, best_dy],
+        "offsetFraction": [round(best_dx / size, 4), round(best_dy / size, 4)],
+        "searchRadiusCells": radius,
+        "improvement": round(best_iou - raw, 4),
+    }
 
 
 def bbox_of(mask: list[bool], size: int = MASK_GRID_SIZE) -> tuple[int, int, int, int]:
@@ -196,21 +271,43 @@ def run_tier1(
     proportions = proportion_delta(reference_bbox, render_bbox)
     symmetry = bilateral_symmetry_error(render_mask)
 
+    alignment = aligned_silhouette_iou(reference_mask, render_mask)
+
     checks: dict[str, Any] = {
         "silhouetteIoU": round(iou, 4),
+        "alignedIoU": alignment["alignedIoU"],
+        "alignment": alignment,
         "aspectRatioDelta": proportions["aspect_ratio_delta"],
         "scaleDelta": proportions["scale_delta"],
         "bilateralSymmetryError": round(symmetry, 4),
     }
     failures: list[str] = []
-    if mask_is_inverted(reference_mask_warnings) or mask_is_inverted(render_mask_warnings):
+    if mask_is_unusable(reference_mask_warnings) or mask_is_unusable(render_mask_warnings):
         failures.append(
-            "silhouette evidence is unusable: the foreground mask fell back to whole-frame "
-            "coverage (subject under 3.5% of the frame), so IoU and proportion are not "
-            "measuring the subject; re-capture with the subject filling more of the frame"
+            "silhouette evidence is unusable: the foreground mask covers essentially the whole "
+            "frame, either because the subject fell under 3.5% of it or because it never separated "
+            "from the background, so IoU and proportion are not measuring the subject; re-capture "
+            "with the subject isolated and filling more of the frame"
         )
     if iou < SILHOUETTE_IOU_THRESHOLD:
-        failures.append(f"silhouette IoU {iou:.3f} is below threshold {SILHOUETTE_IOU_THRESHOLD}")
+        # Name WHICH kind of error this is. A raw IoU that a pure translation lifts over the
+        # threshold is a FRAMING error, and the correct fix is the camera, not the mesh -- the
+        # opposite of what a bare "IoU too low" reads as.
+        if alignment["alignedIoU"] >= SILHOUETTE_IOU_THRESHOLD:
+            fx, fy = alignment["offsetFraction"]
+            failures.append(
+                f"silhouette IoU {iou:.3f} is below threshold {SILHOUETTE_IOU_THRESHOLD}, but a "
+                f"pure translation of ({fx:+.3f}, {fy:+.3f}) of frame reaches "
+                f"{alignment['alignedIoU']:.3f} -- this is a FRAMING/camera error, not a shape "
+                f"error. Fix the review camera target or capture framing; do NOT edit geometry "
+                f"that is already correct (grimoire/review/self_correction.md)"
+            )
+        else:
+            failures.append(
+                f"silhouette IoU {iou:.3f} is below threshold {SILHOUETTE_IOU_THRESHOLD} "
+                f"(best translation-aligned IoU {alignment['alignedIoU']:.3f} is also below it, "
+                f"so this is a genuine shape/proportion mismatch, not framing)"
+            )
     if proportions["aspect_ratio_delta"] > ASPECT_RATIO_DELTA_THRESHOLD:
         failures.append(
             f"aspect-ratio delta {proportions['aspect_ratio_delta']:.3f} exceeds "
